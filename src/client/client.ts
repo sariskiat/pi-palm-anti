@@ -175,6 +175,10 @@ export async function resolveBusinessLicense(
   return fallback;
 }
 
+/**
+ * Offline seed for Gemini Enterprise. BusinessAICode has no model-list endpoint we call, so live
+ * catalogs from `fetchAvailableModels` are merged over this list and win for every shared id.
+ */
 export function getBusinessAiCodeCatalogResult(): {
   endpoint: string;
   status: number;
@@ -818,20 +822,29 @@ function mergeAgentModelSorts(
  * Merge fetchAvailableModels across endpoint candidates so daily/sandbox-only
  * models appear alongside production catalog entries.
  */
+async function catalogProjectIds(token: string, enterpriseProjectId: string): Promise<string[]> {
+  const consumerProjectId = await loadCodeAssist(token);
+  return consumerProjectId && consumerProjectId !== enterpriseProjectId
+    ? [enterpriseProjectId, consumerProjectId]
+    : [enterpriseProjectId];
+}
+
 export async function fetchAvailableModelsCatalog(
   token: string,
   projectId: string,
   signal?: AbortSignal,
   authMode?: string,
 ): Promise<{ endpoint: string; status: number; data: AvailableModelsRaw }> {
-  const results = await Promise.all(
-    endpointCandidates().map((endpoint) =>
-      fetchAvailableModelsFromEndpoint(endpoint, token, projectId, signal),
+  const enterprise = isEnterpriseCredentials({ projectId, authMode });
+  const projectIds = enterprise ? await catalogProjectIds(token, projectId) : [projectId];
+  const live = await Promise.all(
+    projectIds.flatMap((id) =>
+      endpointCandidates().map((endpoint) =>
+        fetchAvailableModelsFromEndpoint(endpoint, token, id, signal),
+      ),
     ),
   );
-  if (isEnterpriseCredentials({ projectId, authMode })) {
-    results.push(getBusinessAiCodeCatalogResult());
-  }
+  const results = enterprise ? [getBusinessAiCodeCatalogResult(), ...live] : live;
   return mergeAvailableModelsResults(results);
 }
 

@@ -210,6 +210,14 @@ export type ModelQuotaRow = {
   recommended?: boolean;
 };
 
+export type LockedModelRow = {
+  modelId: string;
+  displayName?: string;
+  reason?: string;
+  /** Gemini family offered through Gemini Enterprise even though the consumer catalog locks it. */
+  viaEnterprise?: boolean;
+};
+
 export type TierInfo = {
   id?: string;
   name?: string;
@@ -228,6 +236,8 @@ export type AccountUsage = {
   /** Set when the (subscription-gated) quota-summary RPC was unavailable, e.g. free-tier SUBSCRIPTION_REQUIRED. */
   quotaSummaryError?: string;
   models: ModelQuotaRow[];
+  /** Models the backend lists but does not enable for this account, such as plan-gated ones. */
+  lockedModels?: LockedModelRow[];
   defaultAgentModelId?: string;
   agentModelSorts?: unknown;
   fetchedAt: number;
@@ -263,6 +273,8 @@ export type ModelInfoRaw = {
   maxOutputTokens?: unknown;
   isInternal?: unknown;
   disabled?: unknown;
+  tagTitle?: unknown;
+  tagDescription?: unknown;
   displayName?: unknown;
   label?: unknown;
   modelName?: unknown;

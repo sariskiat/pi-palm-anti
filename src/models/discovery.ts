@@ -8,10 +8,16 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { getApiKey } from "../auth/index.js";
-import { DEFAULT_ENDPOINT, fetchAvailableModelsCatalog, parseApiKey } from "../client/index.js";
+import {
+  DEFAULT_ENDPOINT,
+  fetchAvailableModelsCatalog,
+  isEnterpriseCredentials,
+  parseApiKey,
+} from "../client/index.js";
 import { ANTIGRAVITY_API } from "../types/types.js";
 import { antigravityEnv, isRecord } from "../utils/util.js";
 import { buildAntigravityCatalog, resolvedCatalog, type AntigravityCatalog } from "./grouping.js";
+import { enterpriseCandidateModels, withRecommendedIds } from "./locked.js";
 import {
   ANTIGRAVITY_MODELS,
   ANTIGRAVITY_ROUTING,
@@ -24,7 +30,7 @@ import {
 
 export const DEFAULT_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
 export const ANTIGRAVITY_PERSIST_KEY = "pi-antigravity";
-export const CATALOG_SCHEMA_VERSION = 5;
+export const CATALOG_SCHEMA_VERSION = 6;
 
 type PersistedAntigravityCatalog = {
   catalog: AntigravityCatalog;
@@ -78,7 +84,17 @@ export async function discoverAntigravityModels(
     throw new Error("Antigravity returned an empty or unrecognized model catalog");
   }
   registerDiscoveredModelEnums(models);
-  return buildAntigravityCatalog(models, fallbackCatalog(), available.data.agentModelSorts);
+  const candidates = isEnterpriseCredentials({
+    projectId: creds.projectId,
+    authMode: creds.authMode,
+  })
+    ? enterpriseCandidateModels(models)
+    : {};
+  return buildAntigravityCatalog(
+    { ...models, ...candidates },
+    fallbackCatalog(),
+    withRecommendedIds(available.data.agentModelSorts, Object.keys(candidates)),
+  );
 }
 
 export async function refreshAntigravityModels(
@@ -107,14 +123,10 @@ export async function refreshAntigravityModels(
     isRecord(persisted) &&
     persisted.schemaVersion === CATALOG_SCHEMA_VERSION &&
     persisted.credentialKey === credentialKey;
-  const hasGemini4 = current.models.some(
-    (m) => m.id === "gemini-4-argon" || m.id === "gemini-4-carbon" || m.id === "gemini-4-hydrogen",
-  );
   const now = Date.now();
   if (
     !context.force &&
     sameSource &&
-    hasGemini4 &&
     checkedAt > 0 &&
     now >= checkedAt &&
     now - checkedAt < getCatalogRefreshIntervalMs()

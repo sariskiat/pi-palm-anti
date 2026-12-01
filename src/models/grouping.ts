@@ -2,6 +2,7 @@ import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { ThinkingEffort } from "../types/enums.js";
 import type { AntigravityRouting, ModelInfoRaw } from "../types/types.js";
 import { isRecord } from "../utils/util.js";
+import { geminiVersion, isNextGenGemini, parseThinkingSuffix } from "./family.js";
 
 export type AntigravityCatalog = {
   models: ProviderModelConfig[];
@@ -21,16 +22,6 @@ type RuntimeGroup = {
   contextWindow?: number;
   maxOutputTokens?: number;
 };
-
-const THINKING_SUFFIXES: Array<{ suffix: string; level: ThinkingLevel }> = [
-  { suffix: "extra-low", level: ThinkingEffort.Low },
-  { suffix: "extra-high", level: ThinkingEffort.Xhigh },
-  { suffix: "thinking", level: ThinkingEffort.High },
-  { suffix: "minimal", level: ThinkingEffort.Minimal },
-  { suffix: "medium", level: ThinkingEffort.Medium },
-  { suffix: "high", level: ThinkingEffort.High },
-  { suffix: "low", level: ThinkingEffort.Low },
-];
 
 const DISPLAY_LEVELS: Array<{ pattern: RegExp; level: ThinkingLevel }> = [
   { pattern: /\(\s*extra\s*low\s*\)/i, level: ThinkingEffort.Low },
@@ -223,18 +214,6 @@ function mergeAgentSingletons(groups: Map<string, RuntimeGroup>): void {
   }
 }
 
-function parseThinkingSuffix(
-  runtimeId: string,
-): { baseId: string; level: ThinkingLevel } | undefined {
-  const lower = runtimeId.toLowerCase();
-  for (const { suffix, level } of THINKING_SUFFIXES) {
-    if (lower.endsWith(`-${suffix}`)) {
-      return { baseId: runtimeId.slice(0, -(suffix.length + 1)), level };
-    }
-  }
-  return undefined;
-}
-
 function levelFromDisplayName(displayName: string | undefined): ThinkingLevel | undefined {
   if (!displayName) return undefined;
   for (const { pattern, level } of DISPLAY_LEVELS) {
@@ -304,9 +283,7 @@ function routingFromVariants(
   variants: Partial<Record<ThinkingLevel, string>>,
   unsuffixed?: string,
 ): AntigravityRouting {
-  const isGemini4 =
-    /^gemini-4-(?:argon|carbon|hydrogen)/i.test(publicId) || /^gemini-4/i.test(publicId);
-  const defaultRequestId = isGemini4
+  const defaultRequestId = isNextGenGemini(publicId)
     ? (variants[ThinkingEffort.High] ??
       variants[ThinkingEffort.Medium] ??
       variants[ThinkingEffort.Low] ??
@@ -445,12 +422,6 @@ export function humanizePublicId(id: string): string {
   return words.join(" ");
 }
 
-function parseGeminiVersion(id: string): number {
-  const match = id.match(/^gemini-(\d+)(?:\.(\d+))?/i);
-  if (!match) return 0;
-  return Number(match[1]) * 1000 + Number(match[2] || 0);
-}
-
 function comparePublicModels(a: ProviderModelConfig, b: ProviderModelConfig): number {
   const rankA = modelRank(a.id);
   const rankB = modelRank(b.id);
@@ -460,8 +431,8 @@ function comparePublicModels(a: ProviderModelConfig, b: ProviderModelConfig): nu
 }
 
 function modelRank(id: string): [number, number] {
-  const version = parseGeminiVersion(id);
-  if (/^gemini-4/i.test(id) || /argon|carbon|hydrogen/i.test(id)) return [-1, -version];
+  const version = geminiVersion(id);
+  if (isNextGenGemini(id)) return [-1, -version];
   if (/^gemini-.*flash/i.test(id) && !/pro/i.test(id)) return [0, -version];
   if (id.startsWith("claude-opus")) return [1, 0];
   if (id.startsWith("claude-sonnet")) return [2, 0];

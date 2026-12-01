@@ -1,17 +1,19 @@
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import type { AntigravityRouting, ThinkingWire } from "../types/types.js";
 import { ThinkingEffort } from "../types/enums.js";
+import {
+  expandCompactGeminiId,
+  isNextGenGemini,
+  parseThinkingSuffix,
+  parseVersionedFamily,
+} from "./family.js";
 import type { AntigravityCatalog } from "./grouping.js";
 
 export const PROVIDER_ID = "antigravity";
 export const PROVIDER_NAME = "Antigravity";
 
 export function normalizeModelAlias(modelId: string): string {
-  const lower = modelId.trim().toLowerCase();
-  if (lower === "gemini4carbon") return "gemini-4-carbon";
-  if (lower === "gemini4hydrogen") return "gemini-4-hydrogen";
-  if (lower === "gemini4argon") return "gemini-4-argon";
-  return modelId;
+  return expandCompactGeminiId(modelId) ?? modelId;
 }
 
 /**
@@ -444,25 +446,38 @@ export function getAntigravityRequestModelId(modelId: string, effort: string | u
   );
 }
 
+const FALLBACK_FAMILIES = new Set(["flash"]);
+const TIERED_SUFFIX = "-tiered";
+
 /**
- * If a next-gen model (e.g. Gemini 3.8 Flash) is not yet available on the backend,
- * provide a fallback runtime model ID (e.g. Gemini 3.7 Flash) to maintain availability.
+ * If a newer model (e.g. Gemini 3.8 Flash) is not yet available on the backend, fall back to the
+ * next older version of the same family in the current catalog (e.g. Gemini 3.7 Flash). The
+ * fallback must offer the identically named thinking tier, so the user's level is never changed
+ * silently. Newly discovered versions get the same chain without code changes.
  */
 export function getFallbackRuntimeModel(runtimeModel: string, effort?: string): string | undefined {
-  if (runtimeModel.startsWith("gemini-3.8-flash-")) {
-    return runtimeModel.replace("gemini-3.8-flash-", "gemini-3.7-flash-");
-  }
-  if (runtimeModel === "gemini-3.8-flash") {
-    return "gemini-3.7-flash-low";
-  }
-  if (runtimeModel === "gemini-3.7-flash-tiered") {
-    return getAntigravityRequestModelId("gemini-3.6-flash", effort);
-  }
-  if (runtimeModel.startsWith("gemini-3.7-flash-")) {
-    return runtimeModel.replace("gemini-3.7-flash-", "gemini-3.6-flash-");
-  }
-  if (runtimeModel === "gemini-3.7-flash") {
-    return "gemini-3.6-flash-low";
+  const tiered = runtimeModel.endsWith(TIERED_SUFFIX);
+  const suffix = tiered ? undefined : parseThinkingSuffix(runtimeModel);
+  const baseId = tiered
+    ? runtimeModel.slice(0, -TIERED_SUFFIX.length)
+    : (suffix?.baseId ?? runtimeModel);
+  const requested = parseVersionedFamily(baseId);
+  if (!requested || !FALLBACK_FAMILIES.has(requested.family)) return undefined;
+
+  const olderModels = Object.keys(currentRouting)
+    .flatMap((id) => {
+      const candidate = parseVersionedFamily(id);
+      return candidate?.family === requested.family && candidate.version < requested.version
+        ? [{ id, version: candidate.version }]
+        : [];
+    })
+    .sort((a, b) => b.version - a.version);
+
+  const tierText = runtimeModel.slice(baseId.length);
+  for (const older of olderModels) {
+    const level = suffix?.level ?? (tiered ? effort : undefined);
+    const resolved = getAntigravityRequestModelId(older.id, level);
+    if (!suffix || resolved === `${older.id}${tierText}`) return resolved;
   }
   return undefined;
 }
@@ -598,13 +613,8 @@ export function getThinkingConfig(
       thinkingBudget: effort === "high" || effort === "xhigh" ? 10_001 : 1_001,
     };
   }
-  // Gemini 4 Argon/Carbon/Hydrogen rejects thinkingBudget 0 and any budget under 1000 (#93).
-  if (
-    normalized.includes("argon") ||
-    normalized.includes("carbon") ||
-    normalized.includes("hydrogen") ||
-    normalized.startsWith("gemini-4")
-  ) {
+  // Gemini 4 and newer reject thinkingBudget 0 and any budget under 1000 (#93).
+  if (isNextGenGemini(normalized)) {
     if (!effort || effort === "off") return undefined;
     const thinkingBudget =
       effort === "high" || effort === "xhigh" ? -1 : effort === "medium" ? 4_000 : 1_000;

@@ -48,9 +48,11 @@ import {
   GeminiRole,
   GeminiToolCallingMode,
   StopReason,
+  ThinkingEffort,
   ToolChoice,
 } from "../types/enums.js";
 import {
+  getCurrentAntigravityModels,
   getCurrentAntigravityRouting,
   getMaxOutputTokens,
   getAntigravityRequestModelId,
@@ -1136,6 +1138,13 @@ function recordStaticRouteDiagnostics(runtimeModel: string): void {
 }
 
 /** Exported for unit tests. */
+function alternativeModelHint(limit = 5): string {
+  const flash = getCurrentAntigravityModels().filter((model) => /flash/i.test(model.id));
+  const others = getCurrentAntigravityModels().filter((model) => !/flash/i.test(model.id));
+  const ids = [...flash, ...others].slice(0, limit).map((model) => model.id);
+  return ids.length > 0 ? ids.join(", ") : "another model";
+}
+
 export function friendlyAntigravityError(status: number | undefined, text: string): string {
   const msg = redactSecrets(jsonOrTextError(text)).slice(0, 500);
   if (status === 400) {
@@ -1175,7 +1184,7 @@ export function friendlyAntigravityError(status: number | undefined, text: strin
   }
   if (status === 404) {
     if (/Requested entity was not found/i.test(msg)) {
-      return "This model is not available right now. Next: switch to gemini-3.8-flash, gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, gemini-3.1-pro, or another working model.";
+      return `This model is not available right now. Next: switch to ${alternativeModelHint()}, or another working model.`;
     }
     return `Antigravity could not find the requested resource. Next: retry or switch models. Backend said: ${msg}`;
   }
@@ -1213,7 +1222,7 @@ export function friendlyAntigravityError(status: number | undefined, text: strin
     // A generic RESOURCE_EXHAUSTED body, with no reset hint, is how unavailable models
     // such as gemini-3.1-pro fail (#89). Do not include 429/ResourceExhausted: those
     // tokens make Pi burn its automatic retry budget and look like an account quota wall.
-    return `This model is unavailable right now (${msg || "resource exhausted"}). Next: switch to gemini-3.8-flash or another Flash model. This is not necessarily an account quota wall.`;
+    return `This model is unavailable right now (${msg || "resource exhausted"}). Next: switch to ${alternativeModelHint(1)} or another Flash model. This is not necessarily an account quota wall.`;
   }
   if (status === 500) {
     return "Antigravity had an internal server error (500). Next: retrying automatically; if it persists, switch models.";
@@ -1628,33 +1637,26 @@ export async function streamResponse(
   return hasContent;
 }
 
+const BUSINESS_AICODE_LEGACY_IDS = new Map<string, (effort?: string) => string>([
+  [
+    "gemini-pro-agent",
+    (effort) =>
+      effort === ThinkingEffort.Low || effort === ThinkingEffort.Medium
+        ? "gemini-3.1-pro-low"
+        : "gemini-3.1-pro-high",
+  ],
+  ["gemini-3-flash-agent", () => "gemini-3.6-flash-high"],
+  ["gemini-3.5-flash-low", () => "gemini-3.6-flash-low"],
+  ["gemini-3.5-flash-extra-low", () => "gemini-3.6-flash-low"],
+]);
+
+/** Resolve a public or runtime model id to the id BusinessAICode serves, using the live catalog. */
 export function toBusinessAiCodeModelId(runtimeModel: string, effort?: string): string {
-  const lower = runtimeModel.trim().toLowerCase();
-  if (lower === "gemini-pro-agent" || lower === "gemini-3.1-pro") {
-    return effort === "low" || effort === "medium" ? "gemini-3.1-pro-low" : "gemini-3.1-pro-high";
-  }
-  if (lower === "gemini-4-argon" || lower === "gemini4argon") {
-    if (effort === "low" || effort === "minimal" || effort === "off") return "gemini-4-argon-low";
-    if (effort === "medium") return "gemini-4-argon-medium";
-    return "gemini-4-argon-high";
-  }
-  if (lower === "gemini-4-carbon" || lower === "gemini4carbon") {
-    if (effort === "low" || effort === "minimal" || effort === "off") return "gemini-4-carbon-low";
-    if (effort === "medium") return "gemini-4-carbon-medium";
-    return "gemini-4-carbon-high";
-  }
-  if (lower === "gemini-4-hydrogen" || lower === "gemini4hydrogen") {
-    if (effort === "low" || effort === "minimal" || effort === "off") {
-      return "gemini-4-hydrogen-low";
-    }
-    if (effort === "medium") return "gemini-4-hydrogen-medium";
-    return "gemini-4-hydrogen-high";
-  }
-  if (lower === "gemini-3-flash-agent") return "gemini-3.6-flash-high";
-  if (lower === "gemini-3.5-flash-low" || lower === "gemini-3.5-flash-extra-low") {
-    return "gemini-3.6-flash-low";
-  }
-  return runtimeModel;
+  const requested = runtimeModel.trim().toLowerCase();
+  const resolved = getAntigravityRequestModelId(requested, effort ?? ThinkingEffort.High);
+  const legacy = BUSINESS_AICODE_LEGACY_IDS.get(resolved);
+  if (legacy) return legacy(effort);
+  return resolved === requested ? runtimeModel : resolved;
 }
 
 export function buildBusinessAiCodeRequest(

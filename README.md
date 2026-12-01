@@ -49,6 +49,11 @@ Then run `/reload` in Pi.
 
 ## Models
 
+The models and thinking levels come from the live Antigravity catalog (`fetchAvailableModels`), refreshed every
+4 hours and with `/antigravity.refresh`. A new model or version shows up in `/model` without a code change, with the
+thinking levels the catalog advertises (`minimal`, `low`, `medium`, `high`, `extra-high`). The table lists the
+built-in models, which are only the offline and Enterprise starting list.
+
 <!-- prettier-ignore -->
 | Model | Thinking levels | Enterprise backend | Subscription backend |
 | --- | --- | --- | --- |
@@ -61,9 +66,14 @@ Then run `/reload` in Pi.
 | `antigravity/claude-sonnet-4-6` | `high` | `cloudcode-pa.googleapis.com` | `cloudcode-pa.googleapis.com` |
 | `antigravity/gpt-oss-120b` | `medium` | `cloudcode-pa.googleapis.com` | `cloudcode-pa.googleapis.com` |
 
-In Enterprise mode, every Gemini model goes to Gemini Enterprise (`businessaicode.googleapis.com`) and uses your
+In Enterprise mode, every Gemini model, including ones discovered after this table was written, goes to Gemini Enterprise (`businessaicode.googleapis.com`) and uses your
 Gemini Enterprise license pool. The provider never calls Vertex AI (`aiplatform.googleapis.com`), which would bill
 the project's pay-as-you-go Vertex AI quota instead.
+
+In Enterprise mode, a new Gemini family that the consumer catalog still lists as locked (for example
+`gemini-4-neon`) is offered with `low`, `medium` and `high`, because Gemini Enterprise has no model-list endpoint
+and your Enterprise license, not the consumer plan, decides. If your administrator has not enabled it, Gemini
+Enterprise's 403 or 404 is shown and nothing else is tried.
 
 ## Commands
 
@@ -72,7 +82,7 @@ the project's pay-as-you-go Vertex AI quota instead.
 | --- | --- |
 | `/login antigravity` | Sign in with Google OAuth |
 | `/antigravity.project [subscription \| <gcp-project-id>]` | Show or switch between Enterprise GCP project and Subscription mode |
-| `/antigravity.models` | List available models and remaining quota |
+| `/antigravity.models` | List available models and remaining quota, plus models the backend lists but your plan does not include |
 | `/antigravity.usage` | Show quota usage and reset times |
 | `/antigravity.accounts` | List, `switch <index\|email>`, or `remove <index\|email>` linked Google accounts |
 | `/antigravity.refresh` | Refresh the model catalog cache |
