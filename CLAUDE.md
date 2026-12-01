@@ -23,6 +23,10 @@ user. Do not work around it by trying another backend.
 
 - `assertSafeApiBaseUrl` in `src/utils/security.ts` refuses Vertex AI hosts, including through `ANTIGRAVITY_BASE_URL`.
 - `scripts/security-check.ts` fails if any file in `src/` contains a Vertex AI URL or a `publishers/google/models` path.
+- Model discovery reads `fetchAvailableModels` from Antigravity only. Never list models through Vertex AI. Section 10 of
+  `scripts/test-model-routing.ts` checks that an unknown future model is discovered, routed per thinking level and
+  sent to BusinessAICode only. Section 11 checks the same for Gemini families the consumer catalog locks, including that a
+  BusinessAICode rejection never falls back to Vertex AI.
 - Section 9 of `scripts/test-model-routing.ts` checks that Carbon, Hydrogen and Argon reach only BusinessAICode, and that
   403/404 responses, `ANTIGRAVITY_ENTERPRISE_BACKEND=vertex` and the `#3501` license fallback never reach Vertex AI.
 

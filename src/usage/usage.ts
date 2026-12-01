@@ -19,11 +19,13 @@ import { isRecord } from "../utils/util.js";
 import { safeError } from "../utils/security.js";
 import { antigravityFetch } from "../utils/http.js";
 import { extractRecommendedModelIds } from "../models/grouping.js";
+import { findLockedModels } from "../models/locked.js";
 import type {
   AccountUsage,
   ApiErrorBody,
   AvailableModelsRaw,
   LoadCodeAssistRaw,
+  LockedModelRow,
   ModelQuotaRow,
   QuotaBucket,
   QuotaGroup,
@@ -144,6 +146,7 @@ function parseQuotaSummary(data: unknown): { groups: QuotaGroup[]; description?:
 
 function parseModels(data: unknown): {
   models: ModelQuotaRow[];
+  lockedModels: LockedModelRow[];
   defaultAgentModelId?: string;
   agentModelSorts?: unknown;
 } {
@@ -188,6 +191,7 @@ function parseModels(data: unknown): {
   models.sort((a, b) => a.modelId.localeCompare(b.modelId));
   return {
     models,
+    lockedModels: findLockedModels(modelsObj),
     defaultAgentModelId:
       raw.defaultAgentModelId || raw.defaultAgentModel
         ? String(raw.defaultAgentModelId || raw.defaultAgentModel)
@@ -275,7 +279,9 @@ export async function fetchAccountUsage(apiKeyRaw?: string): Promise<AccountUsag
   const { groups, description } = summary
     ? parseQuotaSummary(summary.data)
     : { groups: [], description: undefined };
-  const { models, defaultAgentModelId, agentModelSorts } = parseModels(available.data);
+  const { models, lockedModels, defaultAgentModelId, agentModelSorts } = parseModels(
+    available.data,
+  );
 
   const assistData = (isRecord(assistResult?.data) ? assistResult.data : {}) as LoadCodeAssistRaw;
   let productTier = parseTier(assistData.currentTier);
@@ -307,6 +313,9 @@ export async function fetchAccountUsage(apiKeyRaw?: string): Promise<AccountUsag
     groupDescription: description,
     quotaSummaryError,
     models,
+    lockedModels: lockedModels.map((row) =>
+      enterprise && /^gemini-/i.test(row.modelId) ? { ...row, viaEnterprise: true } : row,
+    ),
     defaultAgentModelId,
     agentModelSorts,
     fetchedAt: Date.now(),
@@ -364,6 +373,7 @@ export function formatModelsList(usage: AccountUsage, opts?: { all?: boolean }):
 
   if (!rows.length) {
     lines.push("No models returned.");
+    lines.push(...formatLockedModels(usage.lockedModels));
     return lines.join("\n");
   }
 
@@ -382,9 +392,38 @@ export function formatModelsList(usage: AccountUsage, opts?: { all?: boolean }):
       `${m.modelId.padEnd(maxId)}  rem ${rem === undefined ? "  ?" : String(rem).padStart(5)}%  reset ${formatReset(m.resetTime).padEnd(8)}${flags ? `  [${flags}]` : ""}${name}`,
     );
   }
+  lines.push(...formatLockedModels(usage.lockedModels));
   lines.push("");
   lines.push("Note: remaining % is pool-shared (not a private per-model budget).");
   return lines.join("\n");
+}
+
+function formatLockedModels(locked: LockedModelRow[] | undefined): string[] {
+  if (!locked || locked.length === 0) return [];
+  const maxId = Math.max(...locked.map((m) => m.modelId.length), 8);
+  const row = (m: LockedModelRow, withReason: boolean) => {
+    const name = m.displayName && m.displayName !== m.modelId ? `  ${m.displayName}` : "";
+    const reason = withReason && m.reason ? `  ${m.reason}` : "";
+    return `${m.modelId.padEnd(maxId)}${name}${reason}`;
+  };
+  const viaEnterprise = locked.filter((m) => m.viaEnterprise);
+  const unavailable = locked.filter((m) => !m.viaEnterprise);
+  return [
+    ...(viaEnterprise.length > 0
+      ? [
+          "",
+          "Offered through Gemini Enterprise (the consumer catalog locks them; your Enterprise license decides):",
+          ...viaEnterprise.map((m) => row(m, false)),
+        ]
+      : []),
+    ...(unavailable.length > 0
+      ? [
+          "",
+          "Listed by the backend but not enabled for this account (not selectable):",
+          ...unavailable.map((m) => row(m, true)),
+        ]
+      : []),
+  ];
 }
 
 export async function resolveApiKeyFromContext(

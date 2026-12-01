@@ -18,11 +18,15 @@ import { getLastDiagnostics, resetDiagnosticsForTests, setLastError } from "../s
 import { GeminiToolCallingMode, StopReason, ToolChoice } from "../src/types/enums.js";
 import {
   ANTIGRAVITY_MODELS,
+  applyAntigravityCatalog,
+  discoverAntigravityModels,
   getMaxOutputTokens,
   getAntigravityRequestModelId,
   getFallbackRuntimeModel,
   getModelEnum,
   getThinkingConfig,
+  normalizeModelAlias,
+  resetAntigravityCatalogForTests,
 } from "../src/models/index.js";
 import {
   buildRequest,
@@ -2419,6 +2423,271 @@ try {
   else process.env.ANTIGRAVITY_NO_KEEPALIVE = savedKeepalive;
   if (savedEnterpriseBackend === undefined) delete process.env.ANTIGRAVITY_ENTERPRISE_BACKEND;
   else process.env.ANTIGRAVITY_ENTERPRISE_BACKEND = savedEnterpriseBackend;
+  resetDiagnosticsForTests();
+}
+
+// 10. A model the code has never heard of (gemini-5-quark) is discovered, routed per thinking level
+//     and sent to Gemini Enterprise only, with no code change and never to Vertex AI
+const QUARK = "gemini-5-quark";
+const CONSUMER_PROJECT = "consumer-project-for-catalog";
+const quarkLevels = ["low", "medium", "high"] as const;
+const futureModels = Object.fromEntries([
+  ...quarkLevels.map((level) => [
+    `${QUARK}-${level}`,
+    {
+      displayName: `Gemini 5 Quark (${level[0]!.toUpperCase()}${level.slice(1)})`,
+      supportsThinking: true,
+      supportsImages: true,
+      maxTokens: 2097152,
+      maxOutputTokens: 131072,
+    },
+  ]),
+  ...quarkLevels.map((level) => [
+    `gemini-3.9-flash-${level}`,
+    {
+      displayName: `Gemini 3.9 Flash (${level[0]!.toUpperCase()}${level.slice(1)})`,
+      supportsThinking: true,
+      supportsImages: true,
+    },
+  ]),
+]);
+const futureSorts = [
+  { displayName: "Recommended", groups: [{ modelIds: Object.keys(futureModels) }] },
+];
+const discoveryCalls: string[] = [];
+const quarkKey = JSON.stringify({
+  token: "fake-quark-token",
+  projectId: ENTERPRISE_PROJECT,
+  authMode: "enterprise",
+  userTier: "gcp-ge-standard-tier",
+  location: "global",
+});
+
+process.env.ANTIGRAVITY_NO_PREWARM = "1";
+process.env.ANTIGRAVITY_NO_KEEPALIVE = "1";
+
+try {
+  globalThis.fetch = async (input, init) => {
+    const url = requestUrl(input);
+    discoveryCalls.push(url);
+    if (isVertexAiUrl(url)) return mockSseOk("VERTEX_LEAK");
+    if (url.endsWith(":loadCodeAssist")) {
+      return jsonResponse(200, { cloudaicompanionProject: CONSUMER_PROJECT });
+    }
+    if (url.endsWith(":fetchAvailableModels")) {
+      const project = (JSON.parse(String(init?.body)) as { project?: string }).project;
+      if (project === CONSUMER_PROJECT) {
+        return jsonResponse(200, { models: futureModels, agentModelSorts: futureSorts });
+      }
+      return jsonResponse(403, { error: { code: 403, message: "#3501 valid license of this product" } });
+    }
+    return jsonResponse(404, { error: { code: 404, message: "not found" } });
+  };
+
+  const discovered = await discoverAntigravityModels(quarkKey);
+  const quark = discovered.models.find((m) => m.id === QUARK);
+  assert.ok(quark, "Enterprise discovery finds a model that is not in the code");
+  for (const level of quarkLevels) {
+    assert.equal(quark.thinkingLevelMap?.[level], level, `thinking picker offers ${level}`);
+  }
+  assert.equal(quark.thinkingLevelMap?.xhigh, null, "levels the backend does not advertise stay hidden");
+  assert.equal(quark.contextWindow, 2097152);
+  assert.equal(quark.maxTokens, 131072);
+  assert.equal(discovered.models[0]?.id, QUARK, "the newest generation sorts first");
+  assert.ok(
+    discovered.models.some((m) => m.id === "gemini-4-carbon"),
+    "the built-in Enterprise models stay available beside discovered ones",
+  );
+  assert.deepEqual(discoveryCalls.filter(isVertexAiUrl), [], "discovery never touches Vertex AI");
+
+  applyAntigravityCatalog(discovered);
+  assert.equal(normalizeModelAlias("gemini5quark"), QUARK);
+  for (const [effort, runtime] of [
+    ["off", `${QUARK}-low`],
+    ["minimal", `${QUARK}-low`],
+    ["low", `${QUARK}-low`],
+    ["medium", `${QUARK}-medium`],
+    ["high", `${QUARK}-high`],
+    ["xhigh", `${QUARK}-high`],
+  ] as const) {
+    assert.equal(route(QUARK, effort), runtime, `routes ${effort}`);
+    assert.equal(toBusinessAiCodeModelId(QUARK, effort), runtime, `BusinessAICode ${effort}`);
+  }
+  assert.equal(discovered.routing[QUARK]?.defaultRequestId, `${QUARK}-high`);
+  assert.equal(toBusinessAiCodeModelId("gemini5quark", "low"), `${QUARK}-low`);
+  assert.equal(toBusinessAiCodeModelId(`${QUARK}-high`, "high"), `${QUARK}-high`);
+
+  assert.equal(getThinkingConfig(`${QUARK}-high`, "off"), undefined, "next gen cannot disable thinking");
+  assert.deepEqual(getThinkingConfig(`${QUARK}-low`, "low"), { includeThoughts: true, thinkingBudget: 1000 });
+  assert.deepEqual(getThinkingConfig(`${QUARK}-medium`, "medium"), {
+    includeThoughts: true,
+    thinkingBudget: 4000,
+  });
+  assert.deepEqual(getThinkingConfig(`${QUARK}-high`, "high"), { includeThoughts: true, thinkingBudget: -1 });
+
+  assert.equal(getFallbackRuntimeModel("gemini-3.9-flash-high"), "gemini-3.8-flash-high");
+  assert.equal(getFallbackRuntimeModel("gemini-3.9-flash-medium"), "gemini-3.8-flash-medium");
+  assert.equal(getFallbackRuntimeModel(`${QUARK}-high`), undefined, "never swaps a flagship generation");
+  assert.equal(getFallbackRuntimeModel("gemini-3.6-flash-low"), undefined, "tier names must match 1:1");
+  assert.match(friendlyAntigravityError(404, "Requested entity was not found."), /gemini-3\.9-flash/);
+
+  const quarkModel = discovered.models.find((m) => m.id === QUARK) as unknown as Model<Api>;
+  for (const level of quarkLevels) {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = async (input, init) => {
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ url: requestUrl(input), body });
+      return mockSseOk("QUARK_OK");
+    };
+    const quarkStream = streamAntigravity(quarkModel, dummyContext, {
+      apiKey: entApiKey,
+      reasoning: level,
+    });
+    const quarkFinal = await quarkStream.result();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(quarkFinal.stopReason, "stop", `${QUARK} ${level} must succeed`);
+    assert.equal(
+      calls.length,
+      1,
+      `${QUARK} ${level} must make exactly one request, saw: ${calls.map((c) => c.url).join(" , ")}`,
+    );
+    assert.equal(calls[0]?.url, BAIC_STREAM_URL, `${QUARK} ${level} must hit BusinessAICode`);
+    assert.equal(calls[0]?.body.model, `${QUARK}-${level}`);
+  }
+
+  resetAntigravityCatalogForTests();
+  discoveryCalls.length = 0;
+  globalThis.fetch = async (input) => {
+    const url = requestUrl(input);
+    discoveryCalls.push(url);
+    if (isVertexAiUrl(url)) return mockSseOk("VERTEX_LEAK");
+    return jsonResponse(403, { error: { code: 403, message: "#3501 valid license of this product" } });
+  };
+  const seeded = await discoverAntigravityModels(quarkKey);
+  for (const id of ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"]) {
+    assert.ok(seeded.models.some((m) => m.id === id), `${id} stays when live discovery fails`);
+  }
+  assert.deepEqual(discoveryCalls.filter(isVertexAiUrl), [], "failed discovery never falls back to Vertex AI");
+} finally {
+  globalThis.fetch = savedFetch;
+  if (savedNoPrewarm === undefined) delete process.env.ANTIGRAVITY_NO_PREWARM;
+  else process.env.ANTIGRAVITY_NO_PREWARM = savedNoPrewarm;
+  if (savedKeepalive === undefined) delete process.env.ANTIGRAVITY_NO_KEEPALIVE;
+  else process.env.ANTIGRAVITY_NO_KEEPALIVE = savedKeepalive;
+  resetAntigravityCatalogForTests();
+  resetDiagnosticsForTests();
+}
+
+// 11. Gemini Enterprise offers a new Gemini family the consumer catalog still locks (gemini-4-neon),
+//     routes it to BusinessAICode only, and lets the backend reject it
+const NEON = "gemini-4-neon";
+const lockedCatalog = {
+  models: {
+    [`${NEON}-disabled`]: {
+      displayName: "Gemini 4 Neon",
+      disabled: true,
+      supportsThinking: true,
+      supportsImages: true,
+      maxTokens: 1048576,
+      maxOutputTokens: 262144,
+      model: "MODEL_PLACEHOLDER_M536",
+      tagTitle: "Paid Pro",
+      tagDescription: "Not included with your current plan.",
+    },
+    "claude-opus-5-5-disabled": { displayName: "Claude Opus 5.5", disabled: true },
+    "gemini-4-carbon-disabled": { displayName: "Gemini 4 Carbon", disabled: true },
+    "gemini-4-carbon-high": { displayName: "Gemini 4 Carbon (High)", supportsThinking: true },
+  },
+  agentModelSorts: [{ displayName: "Recommended", groups: [{ modelIds: ["gemini-4-carbon-high"] }] }],
+};
+const neonKey = (token: string, authMode: string) =>
+  JSON.stringify({
+    token,
+    projectId: ENTERPRISE_PROJECT,
+    authMode,
+    userTier: "gcp-ge-standard-tier",
+    location: "global",
+  });
+
+process.env.ANTIGRAVITY_NO_PREWARM = "1";
+process.env.ANTIGRAVITY_NO_KEEPALIVE = "1";
+try {
+  const neonCalls: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = requestUrl(input);
+    neonCalls.push(url);
+    if (isVertexAiUrl(url)) return mockSseOk("VERTEX_LEAK");
+    if (url.endsWith(":loadCodeAssist")) return jsonResponse(200, {});
+    if (url.endsWith(":fetchAvailableModels")) return jsonResponse(200, lockedCatalog);
+    return jsonResponse(404, { error: { code: 404, message: "not found" } });
+  };
+
+  const enterpriseCatalog = await discoverAntigravityModels(neonKey("fake-neon-token", "enterprise"));
+  const neon = enterpriseCatalog.models.find((m) => m.id === NEON);
+  assert.ok(neon, "Enterprise offers a Gemini family that only has a locked placeholder");
+  for (const level of quarkLevels) assert.equal(neon.thinkingLevelMap?.[level], level);
+  assert.equal(neon.maxTokens, 262144);
+  assert.equal(enterpriseCatalog.routing[NEON]?.routing?.medium, `${NEON}-medium`);
+  assert.ok(
+    !enterpriseCatalog.models.some((m) => m.id.startsWith("claude-opus-5-5")),
+    "locked non-Gemini models are not offered: they would run on the consumer backend",
+  );
+  assert.ok(
+    !enterpriseCatalog.models.some((m) => m.id.endsWith("-disabled")),
+    "placeholders themselves are never selectable",
+  );
+  assert.equal(
+    enterpriseCatalog.models.filter((m) => m.id === "gemini-4-carbon").length,
+    1,
+    "a working family with a placeholder is not duplicated",
+  );
+
+  const subscriptionCatalog = await discoverAntigravityModels(neonKey("fake-sub-token", "subscription"));
+  assert.ok(
+    !subscriptionCatalog.models.some((m) => m.id === NEON),
+    "subscription mode never offers consumer-locked models",
+  );
+
+  applyAntigravityCatalog(enterpriseCatalog);
+  const neonModel = enterpriseCatalog.models.find((m) => m.id === NEON) as unknown as Model<Api>;
+  for (const level of quarkLevels) {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = async (input, init) => {
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ url: requestUrl(input), body });
+      return mockSseOk("NEON_OK");
+    };
+    const neonStream = streamAntigravity(neonModel, dummyContext, { apiKey: entApiKey, reasoning: level });
+    assert.equal((await neonStream.result()).stopReason, "stop");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls.map((c) => c.url), [BAIC_STREAM_URL], `${NEON} ${level} hits BusinessAICode only`);
+    assert.equal(calls[0]?.body.model, `${NEON}-${level}`);
+  }
+
+  const deniedCalls: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = requestUrl(input);
+    deniedCalls.push(url);
+    if (isVertexAiUrl(url)) return mockSseOk("VERTEX_LEAK");
+    return jsonResponse(403, {
+      error: { code: 403, message: "Requested model is not allowed by your administrator." },
+    });
+  };
+  const deniedNeon = await streamAntigravity(neonModel, dummyContext, {
+    apiKey: entApiKey,
+    reasoning: "high",
+  }).result();
+  assert.equal(deniedNeon.stopReason, "error", "a license rejection surfaces to the user");
+  assert.deepEqual(deniedCalls.filter(isVertexAiUrl), [], "a rejected Neon never falls back to Vertex AI");
+} finally {
+  globalThis.fetch = savedFetch;
+  if (savedNoPrewarm === undefined) delete process.env.ANTIGRAVITY_NO_PREWARM;
+  else process.env.ANTIGRAVITY_NO_PREWARM = savedNoPrewarm;
+  if (savedKeepalive === undefined) delete process.env.ANTIGRAVITY_NO_KEEPALIVE;
+  else process.env.ANTIGRAVITY_NO_KEEPALIVE = savedKeepalive;
+  resetAntigravityCatalogForTests();
   resetDiagnosticsForTests();
 }
 
