@@ -76,9 +76,9 @@ export function endpointCandidates(): string[] {
 }
 
 // Catalog visibility is gated on this version. 1.2.4 hides Gemini 4 Argon;
-// 1.4.3 is aligned with the current official agy CLI release (#93, #94, #97).
+// 1.5.20 is aligned with the current official agy CLI release supporting Gemini 4 Neon (#93, #94, #97).
 const DEFAULT_USER_AGENT =
-  "antigravity/cli/1.4.3 (aidev_client; os_type=darwin; arch=arm64; cl=982146307; auth_method=consumer)";
+  "antigravity/cli/1.5.20 (aidev_client; os_type=darwin; arch=arm64; cl=1031873201; auth_method=consumer)";
 
 /** Default User-Agent matching pure Antigravity CLI wire fingerprint. */
 export function defaultUserAgent(): string {
@@ -206,6 +206,42 @@ export function getBusinessAiCodeCatalogResult(): {
         },
         "gemini-4-carbon-low": {
           displayName: "Gemini 4 Carbon (Low)",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          supportsThinking: true,
+          supportsImages: true,
+          recommended: true,
+          maxTokens: 1048576,
+          maxOutputTokens: 65536,
+        },
+        "gemini-4-neon-xhigh": {
+          displayName: "Gemini 4 Neon (XHigh)",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          supportsThinking: true,
+          supportsImages: true,
+          recommended: true,
+          maxTokens: 1048576,
+          maxOutputTokens: 65536,
+        },
+        "gemini-4-neon-high": {
+          displayName: "Gemini 4 Neon (High)",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          supportsThinking: true,
+          supportsImages: true,
+          recommended: true,
+          maxTokens: 1048576,
+          maxOutputTokens: 65536,
+        },
+        "gemini-4-neon-medium": {
+          displayName: "Gemini 4 Neon (Medium)",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          supportsThinking: true,
+          supportsImages: true,
+          recommended: true,
+          maxTokens: 1048576,
+          maxOutputTokens: 65536,
+        },
+        "gemini-4-neon-low": {
+          displayName: "Gemini 4 Neon (Low)",
           modelProvider: "MODEL_PROVIDER_GOOGLE",
           supportsThinking: true,
           supportsImages: true,
@@ -370,6 +406,10 @@ export function getBusinessAiCodeCatalogResult(): {
                 "gemini-4-carbon-high",
                 "gemini-4-carbon-medium",
                 "gemini-4-carbon-low",
+                "gemini-4-neon-xhigh",
+                "gemini-4-neon-high",
+                "gemini-4-neon-medium",
+                "gemini-4-neon-low",
                 "gemini-4-hydrogen-high",
                 "gemini-4-hydrogen-medium",
                 "gemini-4-hydrogen-low",

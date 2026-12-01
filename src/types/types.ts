@@ -102,10 +102,19 @@ export type GeminiToolConfig = {
   };
 };
 
-export type ThinkingWire = {
-  includeThoughts: boolean;
-  thinkingBudget: number;
-};
+export type ThinkingLevelWire = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | "XHIGH" | 7;
+
+export type ThinkingWire =
+  | {
+      includeThoughts: boolean;
+      thinkingBudget: number;
+      thinkingLevel?: undefined;
+    }
+  | {
+      includeThoughts: boolean;
+      thinkingLevel: ThinkingLevelWire;
+      thinkingBudget?: undefined;
+    };
 
 export type GeminiGenerationConfig = {
   temperature?: number;

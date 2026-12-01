@@ -79,6 +79,18 @@ const routeCases: Array<[string, string | undefined, string]> = [
   ["gemini4carbon", "low", "gemini-4-carbon-low"],
   ["gemini4carbon", "medium", "gemini-4-carbon-medium"],
   ["gemini4carbon", "high", "gemini-4-carbon-high"],
+  ["gemini-4-neon", undefined, "gemini-4-neon-low"],
+  ["gemini-4-neon", "off", "gemini-4-neon-low"],
+  ["gemini-4-neon", "minimal", "gemini-4-neon-low"],
+  ["gemini-4-neon", "low", "gemini-4-neon-low"],
+  ["gemini-4-neon", "medium", "gemini-4-neon-medium"],
+  ["gemini-4-neon", "high", "gemini-4-neon-high"],
+  ["gemini-4-neon", "xhigh", "gemini-4-neon-xhigh"],
+  ["gemini4neon", undefined, "gemini-4-neon-low"],
+  ["gemini4neon", "low", "gemini-4-neon-low"],
+  ["gemini4neon", "medium", "gemini-4-neon-medium"],
+  ["gemini4neon", "high", "gemini-4-neon-high"],
+  ["gemini4neon", "xhigh", "gemini-4-neon-xhigh"],
   ["gemini-4-hydrogen", undefined, "gemini-4-hydrogen-low"],
   ["gemini-4-hydrogen", "off", "gemini-4-hydrogen-low"],
   ["gemini-4-hydrogen", "minimal", "gemini-4-hydrogen-low"],
@@ -141,6 +153,7 @@ for (const [model, effort, expected] of routeCases) {
 const modelIds = new Set(ANTIGRAVITY_MODELS.map((model) => model.id));
 const expectedModels = [
   "gemini-4-carbon",
+  "gemini-4-neon",
   "gemini-4-hydrogen",
   "gemini-4-argon",
   "gemini-3.8-flash",
@@ -163,6 +176,7 @@ for (const expected of expectedModels) {
 
 const expectedThinkingLevels: Record<string, string[]> = {
   "gemini-4-carbon": ["low", "medium", "high"],
+  "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   "gemini-4-hydrogen": ["low", "medium", "high"],
   "gemini-4-argon": ["low", "medium", "high"],
   "gemini-3.8-flash": ["low", "medium", "high"],
@@ -214,6 +228,42 @@ assert.equal(toBusinessAiCodeModelId("gemini-4-carbon", "low"), "gemini-4-carbon
 assert.equal(toBusinessAiCodeModelId("gemini-4-carbon", "medium"), "gemini-4-carbon-medium");
 assert.equal(toBusinessAiCodeModelId("gemini-4-carbon", "high"), "gemini-4-carbon-high");
 assert.equal(toBusinessAiCodeModelId("gemini4carbon", "high"), "gemini-4-carbon-high");
+
+// Gemini 4 Neon static/alias checks (routing, thinking, enums, max tokens, BusinessAICode)
+assert.equal(getMaxOutputTokens("gemini-4-neon", "gemini-4-neon-high"), 65536);
+assert.equal(getMaxOutputTokens("gemini-4-neon", "gemini-4-neon-xhigh"), 65536);
+assert.equal(getMaxOutputTokens("gemini4neon", "gemini-4-neon-high"), 65536);
+assert.equal(getThinkingConfig("gemini-4-neon-high", "off"), undefined);
+assert.deepEqual(getThinkingConfig("gemini-4-neon-low", "low"), {
+  includeThoughts: true,
+  thinkingLevel: "LOW",
+});
+assert.deepEqual(getThinkingConfig("gemini-4-neon-medium", "medium"), {
+  includeThoughts: true,
+  thinkingLevel: "MEDIUM",
+});
+assert.deepEqual(getThinkingConfig("gemini-4-neon-high", "high"), {
+  includeThoughts: true,
+  thinkingLevel: "HIGH",
+});
+assert.deepEqual(getThinkingConfig("gemini-4-neon-xhigh", "xhigh"), {
+  includeThoughts: true,
+  thinkingLevel: 7,
+});
+assert.deepEqual(getThinkingConfig("gemini4neon", "xhigh"), {
+  includeThoughts: true,
+  thinkingLevel: 7,
+});
+assert.equal(getModelEnum("gemini-4-neon-xhigh"), "MODEL_PLACEHOLDER_M468");
+assert.equal(getModelEnum("gemini-4-neon-high"), "MODEL_PLACEHOLDER_M467");
+assert.equal(getModelEnum("gemini-4-neon-medium"), "MODEL_PLACEHOLDER_M466");
+assert.equal(getModelEnum("gemini-4-neon-low"), "MODEL_PLACEHOLDER_M465");
+assert.equal(getModelEnum("gemini4neon"), "MODEL_PLACEHOLDER_M467");
+assert.equal(toBusinessAiCodeModelId("gemini-4-neon", "low"), "gemini-4-neon-low");
+assert.equal(toBusinessAiCodeModelId("gemini-4-neon", "medium"), "gemini-4-neon-medium");
+assert.equal(toBusinessAiCodeModelId("gemini-4-neon", "high"), "gemini-4-neon-high");
+assert.equal(toBusinessAiCodeModelId("gemini-4-neon", "xhigh"), "gemini-4-neon-xhigh");
+assert.equal(toBusinessAiCodeModelId("gemini4neon", "xhigh"), "gemini-4-neon-xhigh");
 
 // Gemini 4 Hydrogen static/alias checks (routing, thinking, enums, max tokens, BusinessAICode)
 assert.equal(getMaxOutputTokens("gemini-4-hydrogen", "gemini-4-hydrogen-high"), 65536);
@@ -1150,6 +1200,22 @@ for (const [reasoning, thinkingBudget, runtime] of [
   assert.equal(request.request.generationConfig?.thinkingConfig?.includeThoughts, true);
 }
 
+// Gemini 4 Neon CCPA requests send thinkingLevel (LOW/MEDIUM/HIGH/7) without thinkingBudget
+const neonBuildModel = { ...model, id: "gemini-4-neon", maxTokens: 65536 };
+for (const [reasoning, thinkingLevel, runtime] of [
+  ["low", "LOW", "gemini-4-neon-low"],
+  ["medium", "MEDIUM", "gemini-4-neon-medium"],
+  ["high", "HIGH", "gemini-4-neon-high"],
+  ["xhigh", 7, "gemini-4-neon-xhigh"],
+] as const) {
+  const request = buildRequest(neonBuildModel, dummyContext, "test-proj", { reasoning }, runtime);
+  assert.deepEqual(request.request.generationConfig?.thinkingConfig, {
+    includeThoughts: true,
+    thinkingLevel,
+  });
+  assert.equal(request.request.generationConfig?.thinkingConfig?.thinkingBudget, undefined);
+}
+
 const flash37Model = { ...model, id: "gemini-3.7-flash", maxTokens: 65536 };
 const flash37 = buildRequest(flash37Model, dummyContext, "test-proj", { reasoning: "high" }, "gemini-3.7-flash-high");
 assert.equal(flash37.request.generationConfig?.thinkingConfig?.thinkingBudget, -1);
@@ -1642,7 +1708,7 @@ assert.equal(opusCost?.output, 75);
 // Wire fingerprint: User-Agent format (pure agy CLI)
 assert.equal(
   defaultUserAgent(),
-  "antigravity/cli/1.4.3 (aidev_client; os_type=darwin; arch=arm64; cl=982146307; auth_method=consumer)",
+  "antigravity/cli/1.5.20 (aidev_client; os_type=darwin; arch=arm64; cl=1031873201; auth_method=consumer)",
 );
 
 // Wire fingerprint: Headers hygiene & environment isolation
@@ -2163,6 +2229,7 @@ assert.deepEqual(stringNoneReq.request.toolConfig, {
 
 // 9. Enterprise Gemini routes to Gemini Enterprise (BusinessAICode) only and never to Vertex AI
 const carbonModel = ANTIGRAVITY_MODELS.find((m) => m.id === "gemini-4-carbon")! as unknown as Model<Api>;
+const neonModel = ANTIGRAVITY_MODELS.find((m) => m.id === "gemini-4-neon")! as unknown as Model<Api>;
 const hydrogenModel = ANTIGRAVITY_MODELS.find(
   (m) => m.id === "gemini-4-hydrogen",
 )! as unknown as Model<Api>;
@@ -2211,11 +2278,15 @@ const entApiKey = JSON.stringify({
 });
 
 try {
-  // (a) Carbon, Hydrogen and Argon all go to BusinessAICode once, with the thinking variant as model
+  // (a) Carbon, Neon, Hydrogen and Argon all go to BusinessAICode once, with the thinking variant as model
   for (const [routedModel, effort, expectedBaicModel] of [
     [carbonModel, "low", "gemini-4-carbon-low"],
     [carbonModel, "medium", "gemini-4-carbon-medium"],
     [carbonModel, "high", "gemini-4-carbon-high"],
+    [neonModel, "low", "gemini-4-neon-low"],
+    [neonModel, "medium", "gemini-4-neon-medium"],
+    [neonModel, "high", "gemini-4-neon-high"],
+    [neonModel, "xhigh", "gemini-4-neon-xhigh"],
     [hydrogenModel, "medium", "gemini-4-hydrogen-medium"],
     [argonModel, "high", "gemini-4-argon-high"],
   ] as const) {
@@ -2240,6 +2311,16 @@ try {
     assert.equal(calls[0]?.url, BAIC_STREAM_URL, `${expectedBaicModel} must hit BusinessAICode`);
     assert.equal(calls[0]?.body.model, expectedBaicModel);
     assert.deepEqual(calls[0]?.body.entitlement, { userTier: "gcp-ge-standard-tier" });
+    if (routedModel === neonModel) {
+      const genCfg = calls[0]?.body.generationConfig as
+        | { thinkingConfig?: Record<string, unknown> }
+        | undefined;
+      assert.deepEqual(genCfg?.thinkingConfig, {
+        includeThoughts: true,
+        thinkingLevel: effort.toUpperCase(),
+      });
+      assert.equal("thinkingBudget" in (genCfg?.thinkingConfig ?? {}), false);
+    }
     assert.equal(getLastDiagnostics().endpoint, BUSINESS_AICODE_ENDPOINT);
     assert.equal(getLastDiagnostics().resolvedRuntimeModel, expectedBaicModel);
   }
@@ -2266,13 +2347,22 @@ try {
       }
       return jsonResponse(404, { error: { code: 404, message: "not found" } });
     };
-    for (let turn = 1; turn <= 2; turn++) {
-      const deniedStream = streamAntigravity(carbonModel, dummyContext, {
-        apiKey: entApiKey,
-        reasoning: "high",
-      });
-      const deniedFinal = await deniedStream.result();
-      assert.equal(deniedFinal.stopReason, "error", `BusinessAICode ${status} must surface as an error`);
+    for (const [targetModel, targetEffort] of [
+      [carbonModel, "high"],
+      [neonModel, "xhigh"],
+    ] as const) {
+      for (let turn = 1; turn <= 2; turn++) {
+        const deniedStream = streamAntigravity(targetModel, dummyContext, {
+          apiKey: entApiKey,
+          reasoning: targetEffort,
+        });
+        const deniedFinal = await deniedStream.result();
+        assert.equal(
+          deniedFinal.stopReason,
+          "error",
+          `BusinessAICode ${status} must surface as an error for ${targetModel.id}`,
+        );
+      }
     }
     assert.ok(calls.some((url) => url === BAIC_STREAM_URL), `BusinessAICode ${status} path was exercised`);
     assert.deepEqual(

@@ -751,4 +751,71 @@ assert.equal(
     "hydrogen disabled placeholder variants are excluded from selectable models",
   );
 
+  // Staggered rollouts for Gemini 4 Neon: groups Low/Medium/High/XHigh (-xhigh suffix + (XHigh) label) and excludes -disabled.
+  const neonRollout = mergeAvailableModelsResults([
+    {
+      endpoint: "https://daily-cloudcode-pa.googleapis.com",
+      status: 200,
+      data: {
+        models: {
+          "gemini-4-neon-low": info("Gemini 4 Neon (Low)", { maxOutputTokens: 65536 }),
+          "gemini-4-neon-medium": info("Gemini 4 Neon (Medium)", { maxOutputTokens: 65536 }),
+          "gemini-4-neon-high": info("Gemini 4 Neon (High)", { maxOutputTokens: 65536 }),
+          "gemini-4-neon-xhigh": info("Gemini 4 Neon (XHigh)", { maxOutputTokens: 65536 }),
+          "gemini-4-neon-disabled": info("Gemini 4 Neon", { disabled: true }),
+          "gemini-4-argon-medium": info("Gemini 4 Argon (Medium)"),
+        },
+        agentModelSorts: [
+          {
+            displayName: "Recommended",
+            groups: [
+              {
+                modelIds: [
+                  "gemini-4-neon-xhigh",
+                  "gemini-4-neon-high",
+                  "gemini-4-neon-medium",
+                  "gemini-4-neon-low",
+                  "gemini-4-neon-disabled",
+                  "gemini-4-argon-medium",
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ]);
+  const neonCatalog = buildAntigravityCatalog(
+    neonRollout.data.models,
+    fallback,
+    neonRollout.data.agentModelSorts,
+  );
+  const neonDiscovered = neonCatalog.models.find((model) => model.id === "gemini-4-neon");
+  assert(neonDiscovered, "staged-rollout gemini-4-neon stays selectable when recommended");
+  assert.equal(neonDiscovered.name, "Gemini 4 Neon (Antigravity)");
+  assert.equal(neonDiscovered.maxTokens, 65536);
+  for (const effort of ["low", "medium", "high", "xhigh"] as const) {
+    assert.equal(
+      neonDiscovered.thinkingLevelMap?.[effort],
+      effort,
+      `Gemini 4 Neon exposes ${effort} thinking level`,
+    );
+    assert.equal(
+      neonCatalog.routing["gemini-4-neon"]?.routing?.[effort],
+      `gemini-4-neon-${effort}`,
+      `Gemini 4 Neon routes ${effort} to gemini-4-neon-${effort}`,
+    );
+  }
+  assert.equal(
+    neonCatalog.routing["gemini-4-neon"]?.defaultRequestId,
+    "gemini-4-neon-high",
+    "Gemini 4 Neon defaults to high variant like Argon, Carbon, and Hydrogen",
+  );
+  assert(
+    !neonCatalog.models.some(
+      (model) => model.id.endsWith("-disabled") || model.id.endsWith("-xhigh"),
+    ),
+    "neon -xhigh variant is grouped under gemini-4-neon and -disabled placeholder is excluded",
+  );
+
 console.log("model discovery: live metadata, routing, validation, persistence, and TTL passed");

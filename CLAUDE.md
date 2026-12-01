@@ -5,7 +5,7 @@ Pi Coding Agent provider for Google Antigravity (`cloudcode-pa.googleapis.com`) 
 
 ## Rule: never route to Vertex AI
 
-In Enterprise mode, every Gemini model, including `gemini-4-carbon`, must go to Gemini Enterprise
+In Enterprise mode, every Gemini model, including `gemini-4-carbon` and `gemini-4-neon`, must go to Gemini Enterprise
 (`businessaicode.googleapis.com`) only, the same way `gemini-4-hydrogen` does.
 
 Do not add a request, fallback, retry, cache or environment switch that sends traffic to Vertex AI
@@ -23,7 +23,7 @@ user. Do not work around it by trying another backend.
 
 - `assertSafeApiBaseUrl` in `src/utils/security.ts` refuses Vertex AI hosts, including through `ANTIGRAVITY_BASE_URL`.
 - `scripts/security-check.ts` fails if any file in `src/` contains a Vertex AI URL or a `publishers/google/models` path.
-- Section 9 of `scripts/test-model-routing.ts` checks that Carbon, Hydrogen and Argon reach only BusinessAICode, and that
+- Section 9 of `scripts/test-model-routing.ts` checks that Carbon, Neon, Hydrogen and Argon reach only BusinessAICode, and that
   403/404 responses, `ANTIGRAVITY_ENTERPRISE_BACKEND=vertex` and the `#3501` license fallback never reach Vertex AI.
 
 ## Checks

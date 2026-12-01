@@ -1643,6 +1643,12 @@ export function toBusinessAiCodeModelId(runtimeModel: string, effort?: string): 
     if (effort === "medium") return "gemini-4-carbon-medium";
     return "gemini-4-carbon-high";
   }
+  if (lower === "gemini-4-neon" || lower === "gemini4neon") {
+    if (effort === "low" || effort === "minimal" || effort === "off") return "gemini-4-neon-low";
+    if (effort === "medium") return "gemini-4-neon-medium";
+    if (effort === "xhigh") return "gemini-4-neon-xhigh";
+    return "gemini-4-neon-high";
+  }
   if (lower === "gemini-4-hydrogen" || lower === "gemini4hydrogen") {
     if (effort === "low" || effort === "minimal" || effort === "off") {
       return "gemini-4-hydrogen-low";
@@ -1663,9 +1669,22 @@ export function buildBusinessAiCodeRequest(
   userTier: string,
 ): Record<string, unknown> {
   const { sessionId: _sessionId, labels: _labels, ...cleanRequest } = ccpaReq.request;
+  const thinkingConfig = cleanRequest.generationConfig?.thinkingConfig;
+  const normalizedGenerationConfig =
+    cleanRequest.generationConfig && thinkingConfig?.thinkingLevel !== undefined
+      ? {
+          ...cleanRequest.generationConfig,
+          thinkingConfig: {
+            includeThoughts: thinkingConfig.includeThoughts,
+            thinkingLevel:
+              thinkingConfig.thinkingLevel === 7 ? "XHIGH" : thinkingConfig.thinkingLevel,
+          },
+        }
+      : cleanRequest.generationConfig;
   return {
     model: runtimeModel,
     ...cleanRequest,
+    ...(normalizedGenerationConfig ? { generationConfig: normalizedGenerationConfig } : {}),
     entitlement: {
       userTier,
     },

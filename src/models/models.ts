@@ -9,6 +9,7 @@ export const PROVIDER_NAME = "Antigravity";
 export function normalizeModelAlias(modelId: string): string {
   const lower = modelId.trim().toLowerCase();
   if (lower === "gemini4carbon") return "gemini-4-carbon";
+  if (lower === "gemini4neon") return "gemini-4-neon";
   if (lower === "gemini4hydrogen") return "gemini-4-hydrogen";
   if (lower === "gemini4argon") return "gemini-4-argon";
   return modelId;
@@ -19,6 +20,7 @@ export function normalizeModelAlias(modelId: string): string {
  *
  * Catalog mirrors `agy models` (Antigravity CLI), which currently advertises:
  * - Gemini 4 Carbon (Low / Medium / High)
+ * - Gemini 4 Neon (Low / Medium / High / XHigh)
  * - Gemini 4 Hydrogen (Low / Medium / High)
  * - Gemini 4 Argon (Low / Medium / High)
  * - Gemini 3.8 Flash (Low / Medium / High)
@@ -44,6 +46,17 @@ export const ANTIGRAVITY_ROUTING: Record<string, AntigravityRouting> = {
       xhigh: "gemini-4-carbon-high",
     },
     defaultRequestId: "gemini-4-carbon-high",
+  },
+  "gemini-4-neon": {
+    off: "gemini-4-neon-low",
+    routing: {
+      minimal: "gemini-4-neon-low",
+      low: "gemini-4-neon-low",
+      medium: "gemini-4-neon-medium",
+      high: "gemini-4-neon-high",
+      xhigh: "gemini-4-neon-xhigh",
+    },
+    defaultRequestId: "gemini-4-neon-high",
   },
   "gemini-4-hydrogen": {
     off: "gemini-4-hydrogen-low",
@@ -167,6 +180,11 @@ export const RUNTIME_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "gemini-4-carbon-low": 65536,
   "gemini-4-carbon-medium": 65536,
   "gemini-4-carbon-high": 65536,
+  "gemini-4-neon": 65536,
+  "gemini-4-neon-low": 65536,
+  "gemini-4-neon-medium": 65536,
+  "gemini-4-neon-high": 65536,
+  "gemini-4-neon-xhigh": 65536,
   "gemini-4-hydrogen": 65536,
   "gemini-4-hydrogen-low": 65536,
   "gemini-4-hydrogen-medium": 65536,
@@ -234,6 +252,15 @@ const gptOssCost = { input: 0.6, output: 2.4, cacheRead: 0.15, cacheWrite: 0.6 }
 // A null entry is intentionally hidden by Pi. Do not collapse levels that happen to
 // route to the same runtime ID: the UI must reflect the levels the backend advertises.
 const thinkingLevelMaps = {
+  lowMediumHighXhigh: {
+    off: null,
+    minimal: null,
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: null,
+  },
   lowMediumHigh: {
     off: null,
     minimal: null,
@@ -279,6 +306,16 @@ export const ANTIGRAVITY_MODELS: ProviderModelConfig[] = [
     name: "Gemini 4 Carbon (Antigravity)",
     reasoning: true,
     thinkingLevelMap: thinkingLevelMaps.lowMediumHigh,
+    input: ["text", "image"],
+    cost: geminiProCost,
+    contextWindow: 1048576,
+    maxTokens: 65536,
+  },
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon (Antigravity)",
+    reasoning: true,
+    thinkingLevelMap: thinkingLevelMaps.lowMediumHighXhigh,
     input: ["text", "image"],
     cost: geminiProCost,
     contextWindow: 1048576,
@@ -475,6 +512,12 @@ export const ANTIGRAVITY_MODEL_ENUM: Record<string, string> = {
   "gemini-4-carbon-high": "MODEL_PLACEHOLDER_M667",
   "gemini-4-carbon-medium": "MODEL_PLACEHOLDER_M668",
   "gemini-4-carbon-low": "MODEL_PLACEHOLDER_M669",
+  // Gemini 4 Neon
+  "gemini-4-neon": "MODEL_PLACEHOLDER_M467",
+  "gemini-4-neon-xhigh": "MODEL_PLACEHOLDER_M468",
+  "gemini-4-neon-high": "MODEL_PLACEHOLDER_M467",
+  "gemini-4-neon-medium": "MODEL_PLACEHOLDER_M466",
+  "gemini-4-neon-low": "MODEL_PLACEHOLDER_M465",
   // Gemini 4 Hydrogen
   "gemini-4-hydrogen": "MODEL_PLACEHOLDER_M525",
   "gemini-4-hydrogen-high": "MODEL_PLACEHOLDER_M525",
@@ -597,6 +640,19 @@ export function getThinkingConfig(
       includeThoughts: true,
       thinkingBudget: effort === "high" || effort === "xhigh" ? 10_001 : 1_001,
     };
+  }
+  // Gemini 4 Neon uses thinkingLevel (omitting thinkingBudget per mutual exclusion).
+  // In agy CLI (ccpahttp.MarshalRequest), CCPA serializes LOW/MEDIUM/HIGH as strings and
+  // XHIGH (> 4) as numeric enum 7; buildBusinessAiCodeRequest translates 7 -> "XHIGH" for
+  // BusinessAICode (where XHIGH is enum 6 and serialized by name).
+  if (normalized.includes("neon")) {
+    if (!effort || effort === "off") return undefined;
+    if (effort === "xhigh" || (normalized.endsWith("-xhigh") && effort === "high")) {
+      return { includeThoughts: true, thinkingLevel: 7 };
+    }
+    if (effort === "high") return { includeThoughts: true, thinkingLevel: "HIGH" };
+    if (effort === "medium") return { includeThoughts: true, thinkingLevel: "MEDIUM" };
+    return { includeThoughts: true, thinkingLevel: "LOW" };
   }
   // Gemini 4 Argon/Carbon/Hydrogen rejects thinkingBudget 0 and any budget under 1000 (#93).
   if (
